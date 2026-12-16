@@ -4,7 +4,7 @@
 
 For each block: download its tiles (listed in regions.json, newest first), mosaic them on the
 1/9" grid of the block, set land (> +3 m NAVD88) to nodata, and write out/<block>.tif
-(Float32, LERC_DEFLATE with 1 cm max error, nodata -9999). Blocks with no water are skipped.
+(Float32, LERC_DEFLATE with 5 cm max error, nodata -9999). Blocks with no water are skipped.
 Only public data is read. No credentials are used.
 """
 import json
@@ -70,7 +70,7 @@ def clip(c):
     water = 0
     with rasterio.open(tmp) as r:
         prof = r.profile | {"driver": "GTiff", "dtype": "float32", "nodata": NODATA, "tiled": True,
-                            "blockxsize": 512, "blockysize": 512, "compress": "LERC_DEFLATE", "max_z_error": 0.01,
+                            "blockxsize": 512, "blockysize": 512, "compress": "LERC_DEFLATE", "max_z_error": 0.05,
                             "BIGTIFF": "IF_SAFER"}
         with rasterio.open(dst, "w", **prof) as w:
             for _, win in r.block_windows(1):

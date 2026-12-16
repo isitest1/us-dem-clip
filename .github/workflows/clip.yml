@@ -35,6 +35,6 @@ jobs:
         with:
           name: ${{ matrix.blocks[0] }}
           path: /mnt/out/*.tif
-          retention-days: 3
+          retention-days: 1
           compression-level: 0
           if-no-files-found: ignore
