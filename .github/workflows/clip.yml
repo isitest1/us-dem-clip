@@ -1,0 +1,40 @@
+name: clip
+on:
+  workflow_dispatch:
+    inputs:
+      batches:
+        description: 'JSON list of block lists, e.g. [["N29W091","N29W090"],["N47W123"]]'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: clip-${{ github.run_id }}
+jobs:
+  clip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        blocks: ${{ fromJSON(inputs.batches) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet rasterio==1.4.3 numpy
+      - name: clip
+        working-directory: /mnt
+        run: |
+          sudo chown $USER /mnt
+          cp $GITHUB_WORKSPACE/clip.py $GITHUB_WORKSPACE/regions.json .
+          python clip.py ${{ join(matrix.blocks, ' ') }}
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.blocks[0] }}
+          path: /mnt/out/*.tif
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
