@@ -106,5 +106,11 @@ if __name__ == "__main__":
         if i:
             time.sleep(20)
         t = time.time()
-        clip(c)
+        try:
+            clip(c)
+        except Exception as e:            # one bad block should not lose the rest of the batch
+            print(f"{c}: FAILED {e!r}", flush=True)
+            for f in list(TMP.glob("*")) + list(OUT.glob(f"{c}*")):
+                f.unlink()
+            continue
         print(f"{c}: {time.time() - t:.0f} s", flush=True)
