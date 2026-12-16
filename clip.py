@@ -3,8 +3,7 @@
     python clip.py N29W091 [N29W090 ...]
 
 For each block: download its tiles (listed in regions.json, newest first), mosaic them on the
-1/9" grid of the block, set land (> +3 m NAVD88) to nodata, and write out/<block>.tif (all water, 2/9" average) and
-out/<block>_shallow.tif (water shallower than 10 m, full 1/9"), Float32, LERC_DEFLATE with 5 cm max
+1/9" grid of the block, set land (> +3 m NAVD88) to nodata, and write out/<block>.tif (all water, 2/9" = 2x2 average), Float32, LERC_DEFLATE with 5 cm max
 error, nodata -9999. Blocks with no water are skipped.
 Only public data is read. No credentials are used.
 """
@@ -67,9 +66,7 @@ def clip(c):
         s.close()
     for p in files:
         p.unlink()
-    # two outputs, to keep artifacts small:
-    #   <block>.tif         all water, 2/9" (2x2 average of the 1/9" mosaic)
-    #   <block>_shallow.tif water shallower than 10 m, full 1/9"
+    # output: <block>.tif, all water, 2/9" (2x2 average of the 1/9" mosaic), to keep artifacts small
     water = 0
     with rasterio.open(tmp) as r:
         base = r.profile | {"driver": "GTiff", "dtype": "float32", "nodata": NODATA, "tiled": True,
@@ -77,8 +74,7 @@ def clip(c):
                             "BIGTIFF": "IF_SAFER"}
         W2, H2 = r.width // 2, r.height // 2
         t2 = r.transform * rasterio.Affine.scale(2)
-        with rasterio.open(OUT / f"{c}_shallow.tif", "w", **base) as ws, \
-                rasterio.open(OUT / f"{c}.tif", "w", **(base | {"width": W2, "height": H2, "transform": t2})) as w2:
+        with rasterio.open(OUT / f"{c}.tif", "w", **(base | {"width": W2, "height": H2, "transform": t2})) as w2:
             for y in range(0, H2, 512):
                 for x in range(0, W2, 512):
                     win2 = Window(x, y, min(512, W2 - x), min(512, H2 - y))
@@ -87,8 +83,6 @@ def clip(c):
                     a[(a > LAND) | (a <= NODATA + 1)] = NODATA
                     m = a != NODATA
                     water += int(m.sum())
-                    sh = np.where(m & (a >= -10.0), a, NODATA).astype("float32")
-                    ws.write(sh, 1, window=win)
                     h, w = win2.height, win2.width
                     v = np.where(m, a, 0.0).reshape(h, 2, w, 2).sum(axis=(1, 3))
                     n = m.reshape(h, 2, w, 2).sum(axis=(1, 3))
