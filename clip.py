@@ -15,7 +15,9 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
+from rasterio.enums import Resampling
 from rasterio.merge import merge
+from rasterio.vrt import WarpedVRT
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
@@ -40,7 +42,7 @@ def download(urls):
     for u, n in urls:
         p = TMP / u.rsplit("/", 1)[1]
         paths.append((p, n))
-        procs.append(subprocess.Popen(["curl", "-sSfL", "--retry", "8", "--retry-all-errors", "--retry-delay", "10",
+        procs.append(subprocess.Popen(["curl", "-sSfL", "--retry", "8", "--retry-all-errors", "--retry-delay", "10", "--max-time", "1800", "--speed-time", "120", "--speed-limit", "100000",
                                        "-o", str(p), u]))
         if len(procs) >= 4:
             procs.pop(0).wait()
@@ -58,6 +60,9 @@ def clip(c):
     OUT.mkdir(exist_ok=True)
     tmp = OUT / f"{c}.raw.tif"
     srcs = [rasterio.open(p) for p in files]
+    # a few tiles carry a different (but geographic NAD83) CRS label; warp them onto the first tile's CRS
+    ref = srcs[0].crs
+    srcs = [s if s.crs == ref else WarpedVRT(s, crs=ref, resampling=Resampling.nearest) for s in srcs]
     # pixel centres on k/32400 degrees, like the tiles; first source wins (newest first)
     bounds = (lon - PX / 2, lat - PX / 2, lon + 1 + PX / 2, lat + 1 + PX / 2)
     merge(srcs, bounds=bounds, res=PX, nodata=NODATA, dst_path=str(tmp),

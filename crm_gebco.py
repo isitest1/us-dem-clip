@@ -8,6 +8,7 @@ Land (> +3 m) is set to nodata. Float32, LERC_DEFLATE (5 cm max error), nodata -
 Only public data is read. No credentials are used.
 """
 import subprocess
+import time
 import sys
 import zipfile
 from pathlib import Path
@@ -30,8 +31,10 @@ def get(url, dest):
     if dest.exists():
         return
     part = dest.with_name(dest.name + ".part")
-    for _ in range(10):
-        r = subprocess.run(["curl", "-sSfL", "--http1.1", "--retry", "8", "--retry-all-errors", "--retry-delay", "15",
+    for k in range(20):
+        if k:
+            time.sleep(min(60 * k, 600))      # NCEI THREDDS answers 503 when busy: wait longer each time
+        r = subprocess.run(["curl", "-sSfL", "--http1.1", "--retry", "8", "--retry-all-errors", "--retry-delay", "30",
                             "-C", "-", "-o", str(part), url])
         if r.returncode == 0:
             part.replace(dest)
@@ -39,7 +42,7 @@ def get(url, dest):
             return
         if r.returncode == 33:
             part.unlink(missing_ok=True)
-    raise IOError(f"failed {url}")
+    print("FAILED", url, flush=True)
 
 
 def opener(p):
@@ -95,11 +98,13 @@ def main():
     for f in CRM:
         get(f"https://www.ngdc.noaa.gov/thredds/fileServer/crm/{f}.nc", SRC / (f.rsplit("/", 1)[-1] + ".nc"))
     get(GEBCO, SRC / "gebco.zip")
+    if not (SRC / "gebco.zip").exists():
+        raise IOError("GEBCO download failed")
     with zipfile.ZipFile(SRC / "gebco.zip") as z:
         tifs = [n for n in z.namelist() if n.lower().endswith(".tif")]
         z.extractall(SRC / "gebco", members=tifs)
     (SRC / "gebco.zip").unlink()
-    crm = [opener(SRC / (f.rsplit("/", 1)[-1] + ".nc")) for f in CRM]
+    crm = [opener(SRC / (f.rsplit("/", 1)[-1] + ".nc")) for f in CRM if (SRC / (f.rsplit("/", 1)[-1] + ".nc")).exists()]
     for r in crm:
         print(r.name, r.width, r.height, r.bounds, r.nodata, r.transform.e, flush=True)
     geb = [rasterio.open(p) for p in sorted((SRC / "gebco").rglob("*.tif"))]
