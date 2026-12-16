@@ -3,8 +3,9 @@
     python clip.py N29W091 [N29W090 ...]
 
 For each block: download its tiles (listed in regions.json, newest first), mosaic them on the
-1/9" grid of the block, set land (> +3 m NAVD88) to nodata, and write out/<block>.tif
-(Float32, LERC_DEFLATE with 5 cm max error, nodata -9999). Blocks with no water are skipped.
+1/9" grid of the block, set land (> +3 m NAVD88) to nodata, and write out/<block>.tif (all water, 2/9" average) and
+out/<block>_shallow.tif (water shallower than 10 m, full 1/9"), Float32, LERC_DEFLATE with 5 cm max
+error, nodata -9999. Blocks with no water are skipped.
 Only public data is read. No credentials are used.
 """
 import json
@@ -66,24 +67,39 @@ def clip(c):
         s.close()
     for p in files:
         p.unlink()
-    dst = OUT / f"{c}.tif"
+    # two outputs, to keep artifacts small:
+    #   <block>.tif         all water, 2/9" (2x2 average of the 1/9" mosaic)
+    #   <block>_shallow.tif water shallower than 10 m, full 1/9"
     water = 0
     with rasterio.open(tmp) as r:
-        prof = r.profile | {"driver": "GTiff", "dtype": "float32", "nodata": NODATA, "tiled": True,
+        base = r.profile | {"driver": "GTiff", "dtype": "float32", "nodata": NODATA, "tiled": True,
                             "blockxsize": 512, "blockysize": 512, "compress": "LERC_DEFLATE", "max_z_error": 0.05,
                             "BIGTIFF": "IF_SAFER"}
-        with rasterio.open(dst, "w", **prof) as w:
-            for _, win in r.block_windows(1):
-                a = r.read(1, window=win)
-                a[(a > LAND) | (a <= NODATA + 1)] = NODATA
-                water += int((a != NODATA).sum())
-                w.write(a, 1, window=win)
+        W2, H2 = r.width // 2, r.height // 2
+        t2 = r.transform * rasterio.Affine.scale(2)
+        with rasterio.open(OUT / f"{c}_shallow.tif", "w", **base) as ws, \
+                rasterio.open(OUT / f"{c}.tif", "w", **(base | {"width": W2, "height": H2, "transform": t2})) as w2:
+            for y in range(0, H2, 512):
+                for x in range(0, W2, 512):
+                    win2 = Window(x, y, min(512, W2 - x), min(512, H2 - y))
+                    win = Window(2 * x, 2 * y, 2 * win2.width, 2 * win2.height)
+                    a = r.read(1, window=win)
+                    a[(a > LAND) | (a <= NODATA + 1)] = NODATA
+                    m = a != NODATA
+                    water += int(m.sum())
+                    sh = np.where(m & (a >= -10.0), a, NODATA).astype("float32")
+                    ws.write(sh, 1, window=win)
+                    h, w = win2.height, win2.width
+                    v = np.where(m, a, 0.0).reshape(h, 2, w, 2).sum(axis=(1, 3))
+                    n = m.reshape(h, 2, w, 2).sum(axis=(1, 3))
+                    w2.write(np.where(n > 0, v / np.maximum(n, 1), NODATA).astype("float32"), 1, window=win2)
     tmp.unlink()
     if water == 0:
-        dst.unlink()
+        for f in OUT.glob(f"{c}*.tif"):
+            f.unlink()
         print(f"{c}: no water, skipped", flush=True)
     else:
-        print(f"{c}: {water} water cells, {dst.stat().st_size / 1e6:.0f} MB", flush=True)
+        print(f"{c}: {water} water cells, " + ", ".join(f"{f.name} {f.stat().st_size / 1e6:.0f} MB" for f in sorted(OUT.glob(f"{c}*.tif"))), flush=True)
 
 
 if __name__ == "__main__":
