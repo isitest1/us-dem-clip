@@ -27,11 +27,15 @@ SRC = Path("src")
 OUT = Path("out")
 
 
-def get(url, dest):
+def get(url, dest, limit_s=None):
+    """Download with retries. limit_s: give up on this file after that many seconds (NCEI THREDDS can answer 503 for hours)."""
     if dest.exists():
         return
     part = dest.with_name(dest.name + ".part")
+    t0 = time.time()
     for k in range(20):
+        if limit_s and time.time() - t0 > limit_s:
+            break
         if k:
             time.sleep(min(60 * k, 600))      # NCEI THREDDS answers 503 when busy: wait longer each time
         r = subprocess.run(["curl", "-sSfL", "--http1.1", "--retry", "8", "--retry-all-errors", "--retry-delay", "30",
@@ -95,8 +99,8 @@ def write(p, a, lon, lat, n):
 
 def main():
     SRC.mkdir(exist_ok=True)
-    for f in CRM:
-        get(f"https://www.ngdc.noaa.gov/thredds/fileServer/crm/{f}.nc", SRC / (f.rsplit("/", 1)[-1] + ".nc"))
+    cells = Path("cells.txt").read_text().split()
+    # 1. GEBCO first (BODC, one file, not affected by NCEI being busy)
     get(GEBCO, SRC / "gebco.zip")
     if not (SRC / "gebco.zip").exists():
         raise IOError("GEBCO download failed")
@@ -104,16 +108,31 @@ def main():
         tifs = [n for n in z.namelist() if n.lower().endswith(".tif")]
         z.extractall(SRC / "gebco", members=tifs)
     (SRC / "gebco.zip").unlink()
+    geb = [rasterio.open(p) for p in sorted((SRC / "gebco").rglob("*.tif"))]
+    ng = 0
+    for c in cells:
+        lon, lat = cell_box(c)
+        ng += write(OUT / "gebco" / f"{c}.tif", clip(geb, lon, lat, 240), lon, lat, 240)
+    print(f"gebco: {ng} blocks", flush=True)
+    for r in geb:
+        r.close()
+    # 2. CRM, one file at a time, at most 40 minutes per file and 200 minutes in all; use whatever arrived
+    t0 = time.time()
+    for f in CRM:
+        left = 200 * 60 - (time.time() - t0)
+        if left <= 0:
+            print("CRM time budget used up; skipping", f, flush=True)
+            continue
+        get(f"https://www.ngdc.noaa.gov/thredds/fileServer/crm/{f}.nc", SRC / (f.rsplit("/", 1)[-1] + ".nc"),
+            limit_s=min(40 * 60, left))
     crm = [opener(SRC / (f.rsplit("/", 1)[-1] + ".nc")) for f in CRM if (SRC / (f.rsplit("/", 1)[-1] + ".nc")).exists()]
     for r in crm:
         print(r.name, r.width, r.height, r.bounds, r.nodata, r.transform.e, flush=True)
-    geb = [rasterio.open(p) for p in sorted((SRC / "gebco").rglob("*.tif"))]
-    cells = Path("cells.txt").read_text().split()
-    nc = ng = 0
-    for c in cells:
-        lon, lat = cell_box(c)
-        nc += write(OUT / "crm" / f"{c}.tif", clip(crm, lon, lat, 3600), lon, lat, 3600)
-        ng += write(OUT / "gebco" / f"{c}.tif", clip(geb, lon, lat, 240), lon, lat, 240)
+    nc = 0
+    if crm:
+        for c in cells:
+            lon, lat = cell_box(c)
+            nc += write(OUT / "crm" / f"{c}.tif", clip(crm, lon, lat, 3600), lon, lat, 3600)
     print(f"cells {len(cells)}: crm {nc}, gebco {ng}", flush=True)
 
 

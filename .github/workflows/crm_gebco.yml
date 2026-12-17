@@ -19,8 +19,9 @@ jobs:
           sudo chown $USER /mnt
           cp $GITHUB_WORKSPACE/crm_gebco.py $GITHUB_WORKSPACE/cells.txt .
           python crm_gebco.py
-          du -sh out/*
+          du -sh out/* || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: crm-gebco
           path: /mnt/out
